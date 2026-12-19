@@ -1,0 +1,37 @@
+name: Mira awake
+# Outside watcher (blueprint Piece 1). Reads one timestamp (repo variable PULSE_LAST, set by the Mac every 5 min).
+# No chat, record or personal data here. Silent 15+ min = ONE failed run per outage (GitHub emails the owner).
+on:
+  schedule:
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: read
+concurrency:
+  group: pulse
+  cancel-in-progress: false
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Check heartbeat
+        env:
+          LAST: ${{ vars.PULSE_LAST }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          now=$(date +%s)
+          [[ "$LAST" =~ ^[0-9]{10}$ ]] || LAST=0
+          age=$(( (now - LAST) / 60 ))
+          if (( now - LAST < 900 )); then
+            echo "### 🟢 Mira is awake. Last heartbeat $age min ago." >> "$GITHUB_STEP_SUMMARY"; exit 0
+          fi
+          since=$(date -u -d "@$LAST" +%Y-%m-%dT%H:%M:%SZ)
+          n=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/pulse.yml/runs?status=failure&created=%3E$since&per_page=1" --jq .total_count)
+          if [[ "$n" =~ ^[0-9]+$ ]] && (( n > 0 )); then
+            echo "### 🔴 No heartbeat for $age min. Alert already sent for this outage." >> "$GITHUB_STEP_SUMMARY"; exit 0
+          fi
+          echo "### 🔴 ALERT: no heartbeat from Mira for $age min. Check the Mac's power and internet, then bin/loops-up." >> "$GITHUB_STEP_SUMMARY"
+          echo "::error::No heartbeat for $age min"
+          exit 1
